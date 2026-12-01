@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="section container">
+  <div class="page-header">
+    <div>
+      <h2>Admin dashboard</h2>
+      <p class="muted mt-0">All bookings, installer assignment, and analytics.</p>
+    </div>
+  </div>
+
+  <div class="grid-4" id="stat-grid" style="margin-bottom:1.5rem;"></div>
+
+  <div class="card" style="margin-bottom:1.5rem;">
+    <div class="flex" style="justify-content:space-between;">
+      <h3 class="mt-0">Bookings this week</h3>
+      <div class="tabs">
+        <button class="tab active" data-range="week">Week</button>
+        <button class="tab" data-range="month">Month</button>
+      </div>
+    </div>
+    <div class="bar-chart" id="analytics-chart"></div>
+    <div class="bar-labels" id="analytics-labels"></div>
+  </div>
+
+  <h3>All bookings</h3>
+  <div id="bookings-list"></div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar("dashboard");
+Auth.requireLogin("admin.html");
+Auth.requireRole("admin");
+
+let allBookings = [];
+
+function renderAnalytics(range) {
+  const now = new Date();
+  const buckets = range === "week"
+    ? ["Mo","Tu","We","Th","Fr","Sa","Su"]
+    : ["W1","W2","W3","W4"];
+  const counts = new Array(buckets.length).fill(0);
+
+  allBookings.forEach(b => {
+    const created = new Date(b.created_at);
+    const diffDays = Math.floor((now - created) / (1000 * 60 * 60 * 24));
+    if (range === "week" && diffDays >= 0 && diffDays < 7) {
+      counts[6 - diffDays] += 1;
+    } else if (range === "month" && diffDays >= 0 && diffDays < 28) {
+      counts[3 - Math.floor(diffDays / 7)] += 1;
+    }
+  });
+
+  const max = Math.max(...counts, 1);
+  document.getElementById("analytics-chart").innerHTML = counts.map((c, i) =>
+    `<div class="bar ${c===max && c>0 ?'highlight':''}" style="height:${Math.max((c/max)*100, c>0?8:2)}%;" title="${buckets[i]}: ${c}"></div>`
+  ).join("");
+  document.getElementById("analytics-labels").innerHTML = buckets.map(b => `<span>${b}</span>`).join("");
+}
+
+document.querySelectorAll("[data-range]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-range]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderAnalytics(btn.dataset.range);
+  });
+});
+
+async function assignVendor(bookingId) {
+  const vendorId = prompt("Enter vendor user ID to assign:");
+  if (!vendorId) return;
+  try {
+    await apiFetch(`/api/bookings/${bookingId}/assign`, {
+      method: "PUT",
+      body: JSON.stringify({ vendor_id: Number(vendorId) }),
+    });
+    loadAll();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function loadAll() {
+  const listEl = document.getElementById("bookings-list");
+  try {
+    const data = await apiFetch("/api/bookings");
+    allBookings = data.bookings;
+
+    const total = allBookings.length;
+    const completed = allBookings.filter(b => b.status === "completed").length;
+    const pending = allBookings.filter(b => b.status === "pending").length;
+    // Illustrative estimates — real savings/CO2 would come from summing each booking's recommendation
+    const estSavings = completed * 1500;
+    const estCO2 = completed * 4.2;
+
+    document.getElementById("stat-grid").innerHTML = `
+      <div class="metric-card"><p class="label">Total bookings</p><p class="value">${total}</p></div>
+      <div class="metric-card"><p class="label">Pending assignment</p><p class="value">${pending}</p></div>
+      <div class="metric-card green"><p class="label">Est. savings</p><p class="value">${fmtNum(estSavings)}</p></div>
+      <div class="metric-card green"><p class="label">CO2 offset (t)</p><p class="value">${fmtNum(estCO2,1)}</p></div>
+    `;
+    renderAnalytics("week");
+
+    if (allBookings.length === 0) {
+      listEl.innerHTML = `<div class="card empty-state"><h3>No bookings yet</h3></div>`;
+      return;
+    }
+    listEl.innerHTML = allBookings.map(b => `
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="flex" style="justify-content:space-between;">
+          <div>
+            <h3 class="mt-0">Booking #${b.id}</h3>
+            <p class="muted mt-0">Customer: ${b.customer_name} &middot; Vendor: ${b.vendor_name || "Unassigned"}</p>
+          </div>
+          <span class="badge badge-${b.status}">${STATUS_LABELS[b.status]}</span>
+        </div>
+        ${!b.vendor_id ? `<button class="btn btn-secondary btn-sm" onclick="assignVendor(${b.id})">Assign vendor</button>` : ""}
+      </div>
+    `).join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="error-box" style="display:block;">${err.message}</div>`;
+  }
+}
+loadAll();
+</script>
+</body>
+</html>

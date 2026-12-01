@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Your recommendation — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="hero" style="padding:3rem 1.5rem 3.5rem;">
+  <div class="container" id="hero-content">
+    <div class="hero-badge">Your recommendation</div>
+    <h1 id="hero-location" style="font-size:2.2rem;">Loading...</h1>
+  </div>
+</section>
+
+<section class="section container" style="margin-top:-2.5rem;">
+  <div class="card" style="max-width:720px;margin:0 auto;">
+    <div class="grid-4" id="metric-grid"></div>
+
+    <div id="limit-callout" style="display:none;margin-top:1rem;padding:0.85rem 1rem;border-radius:var(--radius);background:var(--orange-50);border:1px solid var(--orange-100);">
+      <p class="muted" style="font-size:0.75rem;font-weight:600;margin:0 0 2px;text-transform:uppercase;letter-spacing:0.04em;">Limited by</p>
+      <p style="margin:0;color:var(--ink);"><strong id="limit-label"></strong> — <span id="limit-text"></span></p>
+    </div>
+
+    <div style="margin-top:1.5rem;">
+      <div class="flex" style="justify-content:space-between;">
+        <h3 class="mt-0">Projected output over 12 months</h3>
+      </div>
+      <div class="bar-chart" id="bar-chart"></div>
+      <div class="bar-labels" id="bar-labels"></div>
+    </div>
+
+    <div style="margin-top:1.5rem;border-top:1px solid var(--border);padding-top:1.2rem;">
+      <h3 class="mt-0">System details</h3>
+      <div id="system-details"></div>
+    </div>
+
+    <div id="subsidy-section" style="display:none;margin-top:1.5rem;border-top:1px solid var(--border);padding-top:1.2rem;">
+      <h3 class="mt-0">Government subsidy &amp; realistic cost (India)</h3>
+      <div class="grid-2" id="subsidy-grid" style="margin-bottom:0.8rem;"></div>
+      <div id="subsidy-details"></div>
+      <p class="muted" style="font-size:0.75rem;margin-top:0.6rem;margin-bottom:0;">Based on PM Surya Ghar (MNRE, 2026 rates). Your budget is treated as the upfront cost, so the subsidy is not deducted from it. Tariff varies by state; this is illustrative, not a final quote.</p>
+    </div>
+
+    <div class="flex gap-8" style="margin-top:1.5rem;">
+      <button class="btn btn-primary btn-block" id="book-btn">Book installation</button>
+      <a id="report-link" class="btn btn-secondary" style="white-space:nowrap;">Download report</a>
+    </div>
+    <div id="error-box" class="error-box" style="margin-top:1rem;"></div>
+    <p class="muted center" id="success-msg" style="display:none;margin-top:1rem;">Booking created — <a href="dashboard.html">view it on your dashboard</a></p>
+  </div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar();
+
+const rec = JSON.parse(sessionStorage.getItem("ss_last_recommendation") || "null");
+if (!rec) {
+  document.getElementById("hero-content").innerHTML = "<p style='color:#fff;'>No recommendation found. <a href='input.html' style='color:#fff;text-decoration:underline;'>Start a new one</a>.</p>";
+} else {
+  document.getElementById("hero-location").textContent = rec.latitude ? `${fmtNum(rec.latitude,2)}, ${fmtNum(rec.longitude,2)}` : "Your recommendation";
+
+  document.getElementById("metric-grid").innerHTML = `
+    <div class="metric-card"><p class="label">Capacity</p><p class="value">${fmtNum(rec.recommended_capacity_kw,2)} kW</p></div>
+    <div class="metric-card"><p class="label">Output/yr</p><p class="value">${fmtNum(rec.predicted_output_kwh)} kWh</p></div>
+    <div class="metric-card green"><p class="label">Payback (after subsidy)</p><p class="value">${fmtNum(rec.roi_years,1)} yrs</p></div>
+    <div class="metric-card green"><p class="label">Panel</p><p class="value" style="font-size:1.1rem;">${rec.panel_type || "-"}</p></div>
+  `;
+
+  // Simple projected monthly output shape (illustrative distribution around the annual total)
+  const monthWeights = [0.7,0.78,0.92,1.0,1.08,1.05,0.98,1.0,0.95,0.85,0.72,0.68];
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const annual = rec.predicted_output_kwh || 0;
+  const monthlyAvg = annual / 12;
+  const values = monthWeights.map(w => monthlyAvg * w);
+  const max = Math.max(...values);
+  document.getElementById("bar-chart").innerHTML = values.map((v,i) =>
+    `<div class="bar ${i===4?'highlight':''}" style="height:${Math.round((v/max)*100)}%;" title="${months[i]}: ${fmtNum(v)} kWh"></div>`
+  ).join("");
+  document.getElementById("bar-labels").innerHTML = months.map((m,i) => i%2===0 ? `<span>${m}</span>` : `<span></span>`).join("");
+
+  document.getElementById("system-details").innerHTML = `
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Roof shading</span><strong>${SHADING_LABELS[rec.shading_class] || "Not assessed"}${rec.shading_assumed ? " (assumed)" : ""}</strong></div>
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Shade factor (time-of-day)</span><strong>${rec.shade_factor !== undefined ? fmtNum(rec.shade_factor,2) : "-"}</strong></div>
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Morning / Midday / Afternoon</span><strong>${["morning","midday","afternoon"].map(k => { const v = rec.shading_slots ? rec.shading_slots[k] : null; return v === null || v === undefined ? "Assumed" : (SHADING_LABELS[v] || "-"); }).join(" / ")}</strong></div>
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Shading confidence</span><strong>${rec.shading_confidence_level ? rec.shading_confidence_level.charAt(0).toUpperCase() + rec.shading_confidence_level.slice(1) + " (" + (rec.photo_count || 0) + " photo" + ((rec.photo_count || 0) === 1 ? "" : "s") + ")" : "-"}</strong></div>
+    ${rec.shading_warning ? `<p class="muted" style="font-size:0.82rem;margin:6px 0;">${rec.shading_warning}</p>` : ""}
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Irradiance</span><strong>${fmtNum(rec.irradiance_kwh_m2_day,2)} kWh/m2/day</strong></div>
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Electricity need covered</span><strong>${rec.coverage_pct !== undefined ? fmtNum(rec.coverage_pct,0) + "% (need " + fmtNum(rec.need_kw,2) + " kW)" : "-"}</strong></div>
+    <div class="flex" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Panel selected by</span><strong>${rec.panel_source === "constraint" ? "Budget / roof rule" : "ML classifier"}</strong></div>
+    <div class="flex" style="justify-content:space-between;padding:8px 0;"><span class="muted mt-0">Recommendation ID</span><strong>#${rec.recommendation_id}</strong></div>
+  `;
+
+  if (rec.limited_by_label) {
+    document.getElementById("limit-callout").style.display = "block";
+    document.getElementById("limit-label").textContent = rec.limited_by_label;
+    document.getElementById("limit-text").textContent = rec.limited_by_text;
+  }
+
+  document.getElementById("report-link").href = `${API_BASE}/api/report/${rec.recommendation_id}`;
+  document.getElementById("report-link").target = "_blank";
+
+  if (rec.subsidy) {
+    const s = rec.subsidy;
+    document.getElementById("subsidy-section").style.display = "block";
+    document.getElementById("subsidy-grid").innerHTML = `
+      <div class="metric-card"><p class="label">Estimated cost</p><p class="value">Rs ${fmtNum(s.estimated_cost_inr)}</p></div>
+      <div class="metric-card green"><p class="label">Subsidy</p><p class="value">Rs ${fmtNum(s.subsidy_inr)}</p></div>
+    `;
+    document.getElementById("subsidy-details").innerHTML = `
+      <div class="flex" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Net cost after subsidy</span><strong>Rs ${fmtNum(s.net_cost_inr)}</strong></div>
+      <div class="flex" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Assumed grid tariff</span><strong>Rs ${s.assumed_tariff_per_kwh_inr}/kWh</strong></div>
+      <div class="flex" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span class="muted mt-0">Estimated annual savings</span><strong>Rs ${fmtNum(s.annual_savings_inr)}</strong></div>
+      <div class="flex" style="justify-content:space-between;padding:6px 0;"><span class="muted mt-0">Realistic payback (after subsidy)</span><strong>${s.payback_years_after_subsidy} years</strong></div>
+    `;
+  }
+
+  document.getElementById("book-btn").addEventListener("click", async () => {
+    hideError("error-box");
+    if (!Auth.isLoggedIn()) {
+      window.location.href = `auth.html?next=results.html`;
+      return;
+    }
+    const user = Auth.getUser();
+    if (user.role !== "customer") {
+      showError("error-box", "Only customer accounts can book installations. Log in with a customer account.");
+      return;
+    }
+    try {
+      await apiFetch("/api/bookings", {
+        method: "POST",
+        body: JSON.stringify({ recommendation_id: rec.recommendation_id }),
+      });
+      document.getElementById("success-msg").style.display = "block";
+      document.getElementById("book-btn").disabled = true;
+      document.getElementById("book-btn").textContent = "Booked";
+    } catch (err) {
+      showError("error-box", err.message);
+    }
+  });
+}
+</script>
+</body>
+</html>

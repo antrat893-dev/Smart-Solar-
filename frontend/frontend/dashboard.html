@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My bookings — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="section container">
+  <div class="page-header">
+    <div>
+      <h2>My bookings</h2>
+      <p class="muted mt-0">Track your installation from booking to completion.</p>
+    </div>
+    <a href="input.html" class="btn btn-primary">New recommendation</a>
+  </div>
+
+  <div id="bookings-list"></div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar("dashboard");
+Auth.requireLogin("dashboard.html");
+Auth.requireRole("customer");
+
+const STATUS_STEPS = ["pending", "confirmed", "in_progress", "completed"];
+
+function renderTimeline(status) {
+  if (status === "cancelled") {
+    return `<span class="badge badge-cancelled">Cancelled</span>`;
+  }
+  const currentIdx = STATUS_STEPS.indexOf(status);
+  return `<div class="flex gap-8" style="margin-top:10px;">` + STATUS_STEPS.map((s, i) => `
+    <div class="flex" style="flex:1;align-items:center;">
+      <div style="width:10px;height:10px;border-radius:50%;background:${i<=currentIdx ? 'var(--orange-500)' : 'var(--border-strong)'};flex-shrink:0;"></div>
+      ${i < STATUS_STEPS.length - 1 ? `<div style="flex:1;height:2px;background:${i<currentIdx ? 'var(--orange-500)' : 'var(--border-strong)'};"></div>` : ""}
+    </div>`).join("") + `</div>
+    <div class="flex" style="justify-content:space-between;margin-top:4px;">` +
+    STATUS_STEPS.map(s => `<span style="font-size:0.68rem;color:var(--ink-faint);flex:1;text-align:center;">${STATUS_LABELS[s]}</span>`).join("") +
+    `</div>`;
+}
+
+async function loadBookings() {
+  const listEl = document.getElementById("bookings-list");
+  try {
+    const data = await apiFetch("/api/bookings");
+    if (data.bookings.length === 0) {
+      listEl.innerHTML = `<div class="card empty-state"><h3>No bookings yet</h3><p class="muted">Get a recommendation first, then book an installer.</p><a href="input.html" class="btn btn-primary">Get recommendation</a></div>`;
+      return;
+    }
+    listEl.innerHTML = data.bookings.map(b => `
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="flex" style="justify-content:space-between;">
+          <div>
+            <h3 class="mt-0">Booking #${b.id}</h3>
+            <p class="muted mt-0">Vendor: ${b.vendor_name || "Not yet assigned"}</p>
+          </div>
+          <span class="badge badge-${b.status}">${STATUS_LABELS[b.status]}</span>
+        </div>
+        ${renderTimeline(b.status)}
+        <div style="margin-top:1rem;">
+          <a href="${API_BASE}/api/report/${b.recommendation_id}" target="_blank" class="btn btn-secondary btn-sm">Download report</a>
+        </div>
+      </div>
+    `).join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="error-box" style="display:block;">${err.message}</div>`;
+  }
+}
+loadBookings();
+</script>
+</body>
+</html>

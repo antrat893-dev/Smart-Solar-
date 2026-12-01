@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reset password — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="section">
+  <div class="container-narrow">
+    <div class="card">
+      <div id="error-box" class="error-box"></div>
+      <p id="info-box" class="muted" style="display:none;margin-top:0;"></p>
+
+      <form id="email-form">
+        <h2>Forgot your password?</h2>
+        <p class="muted mt-0">Enter your email and we will send you a 6-digit code.</p>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="fp-email" placeholder="name@example.com" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="send-btn">Send code</button>
+      </form>
+
+      <form id="reset-form" style="display:none;">
+        <h2>Enter the code</h2>
+        <p class="muted mt-0">The code is valid for 10 minutes.</p>
+        <div class="field">
+          <label>6-digit code</label>
+          <input type="text" id="fp-otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+        </div>
+        <div class="field">
+          <label>New password (min 8 characters)</label>
+          <input type="password" id="fp-password" minlength="8" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="reset-btn">Reset password</button>
+        <p class="center" style="margin:0.9rem 0 0;font-size:0.9rem;"><a href="#" id="resend-link">Resend code</a></p>
+      </form>
+
+      <p class="center" style="margin:1rem 0 0;font-size:0.9rem;"><a href="auth.html">Back to log in</a></p>
+    </div>
+  </div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar();
+
+const emailForm = document.getElementById("email-form");
+const resetForm = document.getElementById("reset-form");
+const infoBox = document.getElementById("info-box");
+const emailInput = document.getElementById("fp-email");
+
+function showInfo(msg) { infoBox.textContent = msg; infoBox.style.display = "block"; }
+
+async function sendCode() {
+  const data = await apiFetch("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email: emailInput.value.trim() }),
+  });
+  showInfo(data.message + " (If you requested again within a minute, wait and try once more.)");
+}
+
+emailForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideError("error-box");
+  const btn = document.getElementById("send-btn");
+  btn.disabled = true;
+  try {
+    await sendCode();
+    emailForm.style.display = "none";
+    resetForm.style.display = "block";
+  } catch (err) {
+    showError("error-box", err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("resend-link").addEventListener("click", async (e) => {
+  e.preventDefault();
+  hideError("error-box");
+  try { await sendCode(); } catch (err) { showError("error-box", err.message); }
+});
+
+resetForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideError("error-box");
+  const btn = document.getElementById("reset-btn");
+  btn.disabled = true;
+  try {
+    const data = await apiFetch("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({
+        email: emailInput.value.trim(),
+        otp: document.getElementById("fp-otp").value.trim(),
+        new_password: document.getElementById("fp-password").value,
+      }),
+    });
+    resetForm.style.display = "none";
+    showInfo(data.message + " Redirecting to log in...");
+    setTimeout(() => { window.location.href = "auth.html"; }, 1800);
+  } catch (err) {
+    showError("error-box", err.message);
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

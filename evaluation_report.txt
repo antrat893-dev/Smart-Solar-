@@ -1,0 +1,33 @@
+=== VALIDATION REPORT ===
+Total val photos : 75
+Accuracy         : 0.960  (misleading: not_a_roof dominates)
+Macro F1 (all)   : 0.781
+Macro F1 (roof classes only) : 0.711
+
+               precision    recall  f1-score   support
+
+     full_sun       0.67      1.00      0.80         2
+partial_shade       0.75      0.60      0.67         5
+  heavy_shade       0.50      1.00      0.67         1
+   not_a_roof       1.00      0.99      0.99        67
+
+     accuracy                           0.96        75
+    macro avg       0.73      0.90      0.78        75
+ weighted avg       0.97      0.96      0.96        75
+
+(support = number of val photos in that class; very small support = not reliable)
+
+Confusion matrix (rows = actual, columns = predicted):
+                     full_sun  partial_shad   heavy_shade    not_a_roof
+full_sun                    2             0             0             0
+partial_shade               1             3             1             0
+heavy_shade                 0             0             1             0
+not_a_roof                  0             1             0            66
+
+=== TRAIN vs VALIDATION (no augmentation) ===
+Train accuracy: 0.961   Train macro F1: 0.876
+Val   accuracy: 0.960   Val   macro F1: 0.781
+Macro F1 gap (train - val): +0.095
+A large positive gap = model does much better on photos it has seen = overfitting.
+Note: val set was also used for early stopping / best-weights choice,
+so val numbers are slightly optimistic.

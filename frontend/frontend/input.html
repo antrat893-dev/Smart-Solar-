@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Get your recommendation — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="section">
+  <div class="container-narrow">
+    <div class="page-header" style="display:block;">
+      <h2>Tell us about your roof</h2>
+      <p class="muted mt-0">We'll calculate your ideal solar system in a few seconds.</p>
+    </div>
+
+    <div class="card">
+      <div id="error-box" class="error-box"></div>
+      <form id="rec-form">
+        <div class="field">
+          <label>Location</label>
+          <input type="text" id="location" placeholder="City, Country" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Usable roof area (m2)</label>
+            <input type="number" id="roof_area" placeholder="80" min="5.5" step="any" required>
+            <p class="muted" style="font-size:0.78rem;margin-top:0.3rem;margin-bottom:0;">Shadow-free area where panels can actually be installed. Minimum 5.5 m2.</p>
+          </div>
+          <div class="field">
+            <label>Monthly consumption (kWh)</label>
+            <input type="number" id="consumption" placeholder="600" min="1" step="any" required>
+          </div>
+        </div>
+        <div class="field">
+          <label>Upfront budget (Rs)</label>
+          <input type="number" id="budget" placeholder="150000" min="45000" step="any" required>
+          <p class="muted" style="font-size:0.78rem;margin-top:0.3rem;margin-bottom:0;">Total you can pay upfront, before any subsidy. Minimum Rs 45,000 (the smallest 1 kW system).</p>
+        </div>
+
+        <div class="field">
+          <label>Roof shading by time of day</label>
+          <p class="muted mt-0" style="font-size:0.82rem;">Add a roof photo for at least one time slot (required). For the other slots, add a photo or choose the shade yourself. Empty slots are assumed partial shade.</p>
+          <div id="slots-root"></div>
+          <div id="confidence-box" style="display:none;margin-top:0.5rem;">
+            <span class="badge" id="confidence-badge"></span>
+            <p class="muted" id="confidence-warning" style="font-size:0.82rem;margin:0.4rem 0 0 0;"></p>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block" id="submit-btn">Get recommendation</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar("input");
+
+const SLOTS = [
+  { key: "morning",   label: "Morning (8-11)" },
+  { key: "midday",    label: "Midday (12-2)" },
+  { key: "afternoon", label: "Afternoon (2-5)" },
+];
+const SHADE_TEXT = { 0: "No shade", 1: "Partial shade", 2: "Heavy shade" };
+const PICK_TEXT = "Click to add a photo for this slot";
+
+const PHOTO_DONE_TEXT = "Photo uploaded. Click to change it.";
+
+// state[slot] = { uploaded, low, cnnClass, cnnPct }  (the chosen shade lives in the <select>)
+const state = {};
+function freshState() { return { uploaded: false, low: false, cnnClass: null, cnnPct: null }; }
+SLOTS.forEach(s => { state[s.key] = freshState(); });
+
+function buildSlots() {
+  document.getElementById("slots-root").innerHTML = SLOTS.map(s => `
+    <div style="border:1px solid var(--border-strong);border-radius:var(--radius);padding:0.9rem;margin-bottom:0.7rem;">
+      <strong>${s.label}</strong>
+      <div id="zone-${s.key}" style="border:1.5px dashed var(--border-strong);border-radius:var(--radius);padding:0.8rem;text-align:center;cursor:pointer;background:var(--surface-tint);margin:0.5rem 0;">
+        <p class="muted" id="txt-${s.key}" style="margin:0;">${PICK_TEXT}</p>
+        <img id="img-${s.key}" style="display:none;max-width:100%;max-height:140px;border-radius:8px;margin-top:0.5rem;">
+      </div>
+      <input type="file" id="file-${s.key}" accept="image/*" capture="environment" style="display:none;">
+      <p id="err-${s.key}" style="display:none;color:#b3261b;font-size:0.88rem;font-weight:600;margin:0 0 0.5rem 0;"></p>
+      <button type="button" class="btn btn-secondary" id="rm-${s.key}" style="display:none;margin-bottom:0.5rem;">Remove photo</button>
+      <p class="muted" id="status-${s.key}" style="font-size:0.82rem;margin:0 0 0.4rem 0;"></p>
+      <select id="sel-${s.key}">
+        <option value="">No photo / not sure (assume partial)</option>
+        <option value="0">No shade</option>
+        <option value="1">Partial shade</option>
+        <option value="2">Heavy shade</option>
+      </select>
+    </div>`).join("");
+
+  SLOTS.forEach(s => {
+    const k = s.key;
+    document.getElementById(`zone-${k}`).addEventListener("click", () => document.getElementById(`file-${k}`).click());
+    document.getElementById(`file-${k}`).addEventListener("change", () => handlePhoto(k));
+    document.getElementById(`rm-${k}`).addEventListener("click", () => { resetSlot(k); updateConfidence(); });
+    document.getElementById(`sel-${k}`).addEventListener("change", () => { renderStatus(k); updateConfidence(); });
+  });
+}
+
+const errTimers = {};
+function hideSlotError(k) {
+  clearTimeout(errTimers[k]);
+  const el = document.getElementById(`err-${k}`);
+  el.style.display = "none";
+  el.textContent = "";
+}
+function showSlotError(k, msg) {
+  hideSlotError(k);
+  const el = document.getElementById(`err-${k}`);
+  el.textContent = msg;
+  el.style.display = "block";
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  // stays until the photo is removed or replaced
+}
+
+function resetSlot(k) {
+  hideSlotError(k);
+  state[k] = freshState();
+  document.getElementById(`file-${k}`).value = "";
+  document.getElementById(`img-${k}`).style.display = "none";
+  document.getElementById(`txt-${k}`).textContent = PICK_TEXT;
+  document.getElementById(`rm-${k}`).style.display = "none";
+  document.getElementById(`sel-${k}`).value = "";
+  document.getElementById(`status-${k}`).textContent = "";
+}
+
+function renderStatus(k) {
+  const st = state[k];
+  const v = document.getElementById(`sel-${k}`).value;
+  let t = "";
+  if (st.cnnClass !== null) {
+    const cnn = `CNN suggested: ${SHADE_TEXT[st.cnnClass]}`;
+    if (v === "" && st.low) t = `Could not confidently assess shading (${cnn}). Please choose the shade below, or remove this photo and upload a different one.`;
+    else if (v === "") t = `Shade not selected (${cnn}).`;
+    else t = `You chose: ${SHADE_TEXT[v]} (${cnn})`;
+  } else if (v !== "") {
+    t = `You chose: ${SHADE_TEXT[v]} (no photo)`;
+  }
+  document.getElementById(`status-${k}`).textContent = t;
+}
+
+async function handlePhoto(k) {
+  const input = document.getElementById(`file-${k}`);
+  const file = input.files[0];
+  input.value = "";   // lets the user pick the same file again
+  if (!file) return;
+  hideError("error-box");
+  hideSlotError(k);
+
+  const img = document.getElementById(`img-${k}`);
+  const txt = document.getElementById(`txt-${k}`);
+  const sel = document.getElementById(`sel-${k}`);
+
+  state[k] = freshState();
+  img.src = URL.createObjectURL(file);
+  img.style.display = "block";
+  txt.textContent = "Analyzing roof shading...";
+  document.getElementById(`rm-${k}`).style.display = "none";
+  renderStatus(k);
+
+  try {
+    const formData = new FormData();
+    formData.append("photo", file);
+    formData.append("slot", k);
+    const result = await apiFetch("/api/upload-roof-photo", { method: "POST", body: formData });
+
+    state[k].uploaded = true;
+    state[k].low = !!result.low_confidence;
+    state[k].cnnClass = result.shading_class_int;
+    state[k].cnnPct = Math.round(result.confidence * 100);
+    txt.textContent = PHOTO_DONE_TEXT;
+    document.getElementById(`rm-${k}`).style.display = "inline-block";
+    // Low-confidence guesses are not pre-selected: the user must choose.
+    sel.value = state[k].low ? "" : String(result.shading_class_int);
+  } catch (err) {
+    // Keep the rejected photo visible so the user can see what was rejected.
+    state[k] = freshState();
+    sel.value = "";
+    txt.textContent = "Photo rejected. Click to choose a different one.";
+    document.getElementById(`rm-${k}`).style.display = "inline-block";
+    showSlotError(k, err.message || "This does not look like a rooftop photo. Please upload a clear photo of your roof.");
+  }
+  renderStatus(k);
+  updateConfidence();
+}
+
+function photoCount() {
+  return SLOTS.filter(s => state[s.key].uploaded && document.getElementById(`sel-${s.key}`).value !== "").length;
+}
+
+function updateConfidence() {
+  const n = photoCount();
+  const box = document.getElementById("confidence-box");
+  const badge = document.getElementById("confidence-badge");
+  const warn = document.getElementById("confidence-warning");
+  box.style.display = "block";
+  if (n === 0) {
+    badge.textContent = "Photos added: 0/3";
+    badge.className = "badge badge-pending";
+    warn.textContent = "Add a roof photo in at least one slot and choose its shade.";
+  } else if (n === 1) {
+    badge.textContent = "Photos added: 1/3 (Low confidence)";
+    badge.className = "badge badge-pending";
+    warn.textContent = "Add photos for more time slots to improve accuracy.";
+  } else if (n === 2) {
+    badge.textContent = "Photos added: 2/3 (Medium confidence)";
+    badge.className = "badge badge-pending";
+    warn.textContent = "Add photos for more time slots to improve accuracy.";
+  } else {
+    badge.textContent = "Photos added: 3/3 (High confidence)";
+    badge.className = "badge badge-completed";
+    warn.textContent = "";
+  }
+}
+
+buildSlots();
+updateConfidence();
+
+document.getElementById("rec-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideError("error-box");
+  const submitBtn = document.getElementById("submit-btn");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Calculating...";
+  const reset = () => { submitBtn.disabled = false; submitBtn.textContent = "Get recommendation"; };
+
+  try {
+    const budgetVal = Number(document.getElementById("budget").value);
+    const roofVal = Number(document.getElementById("roof_area").value);
+    const inputProblem =
+      budgetVal < 45000 ? "Budget too low: the smallest installable system (1 kW) needs at least Rs 45,000 upfront." :
+      roofVal < 5.5 ? "Usable roof area too small: 1 kW needs at least 5.5 m2." :
+      photoCount() === 0 ? "Please add a roof photo in at least one time slot." : null;
+    if (inputProblem) {
+      showError("error-box", inputProblem);
+      reset();
+      return;
+    }
+
+    const shadingSlots = {};
+    const photoSlots = [];
+    SLOTS.forEach(s => {
+      const v = document.getElementById(`sel-${s.key}`).value;
+      shadingSlots[s.key] = v === "" ? null : Number(v);
+      if (state[s.key].uploaded && v !== "") photoSlots.push(s.key);
+    });
+
+    const payload = {
+      location: document.getElementById("location").value,
+      roof_area_m2: roofVal,
+      monthly_consumption_kwh: Number(document.getElementById("consumption").value),
+      budget: budgetVal,
+      shading_slots: shadingSlots,
+      photo_slots: photoSlots,
+    };
+
+    const result = await apiFetch("/api/recommend", { method: "POST", body: JSON.stringify(payload) });
+    sessionStorage.setItem("ss_last_recommendation", JSON.stringify(result));
+    window.location.href = "results.html";
+  } catch (err) {
+    showError("error-box", err.message);
+    reset();
+  }
+});
+</script>
+</body>
+</html>

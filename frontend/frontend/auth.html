@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Log in — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="section">
+  <div class="container-narrow">
+    <div class="tabs" style="margin:0 auto 1.5rem;">
+      <button class="tab active" id="tab-login">Log in</button>
+      <button class="tab" id="tab-signup">Sign up</button>
+    </div>
+
+    <div class="card">
+      <div id="error-box" class="error-box"></div>
+
+      <form id="login-form">
+        <h2>Welcome back</h2>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="login-email" placeholder="name@example.com" required>
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="login-password" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Log in</button>
+        <p class="center" style="margin:0.9rem 0 0;font-size:0.9rem;"><a href="forgot.html">Forgot password?</a></p>
+      </form>
+
+      <form id="signup-form" style="display:none;">
+        <h2>Create your account</h2>
+        <div class="field">
+          <label>Name</label>
+          <input type="text" id="signup-name" required>
+        </div>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="signup-email" required>
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="signup-password" required>
+        </div>
+        <div class="field">
+          <label>I am a</label>
+          <select id="signup-role">
+            <option value="customer">Customer</option>
+            <option value="vendor">Vendor / installer</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Create account</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar();
+
+const tabLogin = document.getElementById("tab-login");
+const tabSignup = document.getElementById("tab-signup");
+const loginForm = document.getElementById("login-form");
+const signupForm = document.getElementById("signup-form");
+
+tabLogin.addEventListener("click", () => {
+  tabLogin.classList.add("active"); tabSignup.classList.remove("active");
+  loginForm.style.display = "block"; signupForm.style.display = "none";
+  hideError("error-box");
+});
+tabSignup.addEventListener("click", () => {
+  tabSignup.classList.add("active"); tabLogin.classList.remove("active");
+  signupForm.style.display = "block"; loginForm.style.display = "none";
+  hideError("error-box");
+});
+
+// Auto-select the Sign up tab when linked as auth.html?tab=signup
+if (new URLSearchParams(window.location.search).get("tab") === "signup") {
+  tabSignup.click();
+}
+
+function afterLogin(data) {
+  Auth.setSession(data.access_token, data.user);
+  const params = new URLSearchParams(window.location.search);
+  const next = params.get("next");
+  if (next) { window.location.href = next; return; }
+  const dashLink = data.user.role === "admin" ? "admin.html" : data.user.role === "vendor" ? "vendor.html" : "dashboard.html";
+  window.location.href = dashLink;
+}
+
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideError("error-box");
+  try {
+    const data = await apiFetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: document.getElementById("login-email").value,
+        password: document.getElementById("login-password").value,
+      }),
+    });
+    afterLogin(data);
+  } catch (err) {
+    showError("error-box", err.message);
+  }
+});
+
+signupForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideError("error-box");
+  try {
+    const data = await apiFetch("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({
+        name: document.getElementById("signup-name").value,
+        email: document.getElementById("signup-email").value,
+        password: document.getElementById("signup-password").value,
+        role: document.getElementById("signup-role").value,
+      }),
+    });
+    afterLogin(data);
+  } catch (err) {
+    showError("error-box", err.message);
+  }
+});
+</script>
+</body>
+</html>

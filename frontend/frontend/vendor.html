@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Assigned jobs — Smart Solar</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="navbar-root"></div>
+
+<section class="section container">
+  <div class="page-header">
+    <div>
+      <h2>Assigned jobs</h2>
+      <p class="muted mt-0">Update status as you progress through each installation.</p>
+    </div>
+  </div>
+  <div id="jobs-list"></div>
+</section>
+
+<script src="js/api.js"></script>
+<script src="js/navbar.js"></script>
+<script>
+renderNavbar("dashboard");
+Auth.requireLogin("vendor.html");
+Auth.requireRole("vendor");
+
+const NEXT_STATUS = { confirmed: "in_progress", in_progress: "completed" };
+const NEXT_LABEL = { confirmed: "Start installation", in_progress: "Mark completed" };
+
+async function updateStatus(bookingId, newStatus) {
+  try {
+    await apiFetch(`/api/bookings/${bookingId}/status`, {
+      method: "PUT",
+      body: JSON.stringify({ status: newStatus }),
+    });
+    loadJobs();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function loadJobs() {
+  const listEl = document.getElementById("jobs-list");
+  try {
+    const data = await apiFetch("/api/bookings");
+    if (data.bookings.length === 0) {
+      listEl.innerHTML = `<div class="card empty-state"><h3>No jobs assigned yet</h3><p class="muted">Check back once an admin assigns you a booking.</p></div>`;
+      return;
+    }
+    listEl.innerHTML = data.bookings.map(b => {
+      const next = NEXT_STATUS[b.status];
+      return `
+      <div class="card" style="margin-bottom:1rem;">
+        <div class="flex" style="justify-content:space-between;">
+          <div>
+            <h3 class="mt-0">Booking #${b.id}</h3>
+            <p class="muted mt-0">Customer: ${b.customer_name}</p>
+          </div>
+          <span class="badge badge-${b.status}">${STATUS_LABELS[b.status]}</span>
+        </div>
+        ${next ? `<button class="btn btn-green btn-sm" onclick="updateStatus(${b.id}, '${next}')">${NEXT_LABEL[b.status]}</button>` : `<p class="muted mt-0" style="margin-top:0.5rem;">No further action needed.</p>`}
+      </div>`;
+    }).join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="error-box" style="display:block;">${err.message}</div>`;
+  }
+}
+loadJobs();
+</script>
+</body>
+</html>
